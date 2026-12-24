@@ -7,12 +7,14 @@ código, recursos gráficos, claves ni marca de la app original.
 
 ## Estado
 
-Fase 0/1: esqueleto del proyecto y explorador BLE.
+Fase 1: interfaz principal completa y explorador BLE.
 
-- Escaneo BLE con permisos modernos (Android 12+ y anteriores).
-- Lista de dispositivos con nombre, dirección y RSSI.
-- Conexión GATT y listado de servicios/características para identificar el
-  protocolo real del dispositivo.
+- Navegación inferior: Inicio, Salud, Deporte, Reloj y Ajustes.
+- Inicio con progreso diario de pasos, métricas, pasos semanales y últimos entrenamientos.
+- Salud con tarjetas de pulso, oxígeno, presión, temperatura, glucosa, peso y sueño, más gráficas.
+- Deporte con temporizador de entrenamiento e historial.
+- Reloj: escaneo BLE, conexión GATT, servicios/características, ajustes del reloj, esferas y alarmas.
+- Perfil editable con persistencia local.
 - Módulo de protocolo `FreeFitCodec` con los marcos observados y tests unitarios.
 - Sin SDK de anuncios ni permisos de red en esta fase.
 

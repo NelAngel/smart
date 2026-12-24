@@ -3,174 +3,103 @@ package com.ferefit.libre
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.DirectionsRun
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Watch
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
 import com.ferefit.libre.ble.BleManager
-import com.ferefit.libre.ble.BlePermissions
-import com.ferefit.libre.ble.GattServiceInfo
-import com.ferefit.libre.ble.ScannedDevice
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import com.ferefit.libre.data.AppRepository
+import com.ferefit.libre.ui.screens.DeviceScreen
+import com.ferefit.libre.ui.screens.HealthScreen
+import com.ferefit.libre.ui.screens.HomeScreen
+import com.ferefit.libre.ui.screens.SettingsScreen
+import com.ferefit.libre.ui.screens.SportScreen
+import com.ferefit.libre.ui.theme.FereFitTheme
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val repository = AppRepository(applicationContext)
         setContent {
-            MaterialTheme {
-                AppScreen()
+            FereFitTheme {
+                MainApp(repository)
             }
         }
     }
 }
 
+private enum class AppTab(val label: String) {
+    Home("Inicio"),
+    Health("Salud"),
+    Sport("Deporte"),
+    Device("Reloj"),
+    Settings("Ajustes"),
+}
+
 @Composable
-private fun AppScreen() {
+private fun MainApp(repo: AppRepository) {
     val context = LocalContext.current
-    val ble = remember { BleManager(context) }
-    val devices = remember { mutableStateListOf<ScannedDevice>() }
-    var status by remember { mutableStateOf("Listo para buscar dispositivos") }
-    var scanning by remember { mutableStateOf(false) }
-    var services by remember { mutableStateOf<List<GattServiceInfo>>(emptyList()) }
+    val bleManager = remember { BleManager(context) }
+    var tab by remember { mutableStateOf(AppTab.Home) }
+    var connectedAddress by remember { mutableStateOf<String?>(null) }
 
-    fun startScan() {
-        devices.clear()
-        services = emptyList()
-        status = "Buscando dispositivos BLE..."
-        scanning = true
-        ble.startScan(
-            onDevice = { device ->
-                val index = devices.indexOfFirst { it.address == device.address }
-                if (index >= 0) {
-                    devices[index] = device
-                } else {
-                    devices.add(device)
-                }
-            },
-            onError = {
-                scanning = false
-                status = it
-            },
-        )
-    }
-
-    val permissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions(),
-    ) { result ->
-        val denied = result.filterValues { !it }.keys
-        if (denied.isEmpty()) {
-            startScan()
-        } else {
-            scanning = false
-            status = "Permisos necesarios denegados: ${denied.joinToString()}"
-        }
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text(text = "FereFit Libre", style = MaterialTheme.typography.headlineMedium)
-        Text(text = status, style = MaterialTheme.typography.bodyMedium)
-
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
-                onClick = {
-                    permissionLauncher.launch(BlePermissions.scanPermissions)
-                },
-                enabled = !scanning,
-            ) {
-                Text("Buscar")
-            }
-            Button(
-                onClick = {
-                    ble.stopScan()
-                    scanning = false
-                    status = "Escaneo detenido"
-                },
-                enabled = scanning,
-            ) {
-                Text("Detener")
-            }
-        }
-
-        Text(
-            text = "Dispositivos (${devices.size})",
-            style = MaterialTheme.typography.titleMedium,
-        )
-        LazyColumn(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            items(devices, key = { it.address }) { device ->
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            ble.stopScan()
-                            scanning = false
-                            services = emptyList()
-                            ble.connect(
-                                address = device.address,
-                                onStatus = { status = it },
-                                onServices = { services = it },
+    Scaffold(
+        bottomBar = {
+            NavigationBar {
+                AppTab.entries.forEach { item ->
+                    NavigationBarItem(
+                        selected = tab == item,
+                        onClick = { tab = item },
+                        icon = {
+                            Icon(
+                                imageVector = when (item) {
+                                    AppTab.Home -> Icons.Filled.Home
+                                    AppTab.Health -> Icons.Filled.Favorite
+                                    AppTab.Sport -> Icons.Filled.DirectionsRun
+                                    AppTab.Device -> Icons.Filled.Watch
+                                    AppTab.Settings -> Icons.Filled.Settings
+                                },
+                                contentDescription = item.label,
                             )
                         },
-                ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
-                        Text(text = device.name ?: "(sin nombre)")
-                        Text(text = "${device.address}  RSSI ${device.rssi}")
-                    }
+                        label = { Text(item.label) },
+                    )
                 }
             }
-        }
-
-        if (services.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = "Servicios GATT (${services.size})",
-                style = MaterialTheme.typography.titleMedium,
-            )
-            LazyColumn(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                items(services) { service ->
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.padding(12.dp)) {
-                            Text(text = service.uuid)
-                            service.characteristics.forEach { characteristic ->
-                                Text(
-                                    text = "  ${characteristic.uuid}  props=${characteristic.properties}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                )
-                            }
-                        }
-                    }
-                }
+        },
+    ) { innerPadding ->
+        Box(modifier = Modifier.padding(innerPadding)) {
+            when (tab) {
+                AppTab.Home -> HomeScreen(
+                    repo = repo,
+                    deviceConnected = connectedAddress != null,
+                    onOpenDevice = { tab = AppTab.Device },
+                )
+                AppTab.Health -> HealthScreen(repo)
+                AppTab.Sport -> SportScreen(repo)
+                AppTab.Device -> DeviceScreen(
+                    repo = repo,
+                    bleManager = bleManager,
+                    connectedAddress = connectedAddress,
+                    onConnected = { connectedAddress = it },
+                )
+                AppTab.Settings -> SettingsScreen(repo)
             }
         }
     }
