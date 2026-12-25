@@ -82,13 +82,14 @@ class FreeFitProtocolTest {
         assertArrayEquals(
             byteArrayOf(
                 2, 2,
-                0, 0, 0, 0,
                 1, 1,
-                0, 0, 0, 0, 0, 0, 0, 0,
-                1,
-                0, 0, 0,
-                1,
+                0, 0,
+                1, 1, 1, 1, 1, 1, 1, 1, 1,
                 0,
+                1,
+                0, 0,
+                1, 1,
+                3,
             ),
             FreeFitProtocol.configDeviceSettings(handsUpScreenOn = true, notificationsEnabled = true),
         )
@@ -250,11 +251,10 @@ class FreeFitProtocolTest {
         assertEquals(2, detail.records.size)
         assertEquals(100_000L, detail.records[0].timestampMillis)
         assertEquals(72, detail.records[0].heartRate)
-        assertEquals(120, detail.records[0].highBloodPressure)
-        assertEquals(80, detail.records[0].lowBloodPressure)
         assertEquals(98, detail.records[0].bloodOxygen)
         assertEquals(200_000L, detail.records[1].timestampMillis)
         assertEquals(68, detail.records[1].heartRate)
+        assertEquals(97, detail.records[1].bloodOxygen)
 
         val sleep = byteArrayOf(
             -107, 0x01, 0x02,
@@ -272,14 +272,71 @@ class FreeFitProtocolTest {
         val heart = byteArrayOf(-31, 75, 118, 76, 97, 70, 140.toByte(), 55, 92)
         val realtime = FreeFitProtocol.parse(heart) as IncomingEvent.RealtimeHeart
         assertEquals(75, realtime.heartRate)
-        assertEquals(118, realtime.highBloodPressure)
-        assertEquals(76, realtime.lowBloodPressure)
         assertEquals(97, realtime.bloodOxygen)
         assertEquals(70, realtime.averageHeartRate)
         assertEquals(140, realtime.highHeartRate)
         assertEquals(55, realtime.lowHeartRate)
-        assertEquals(92, realtime.bloodSugar)
         assertEquals(49, (FreeFitProtocol.parse(byteArrayOf((-108).toByte(), 49)) as IncomingEvent.Battery).percent)
         assertTrue((FreeFitProtocol.parse(byteArrayOf(-127, 0)) as IncomingEvent.TimeSyncAck).success)
+    }
+
+    @Test
+    fun notificationFramesChunkUtf8IntoSeventeenByteBlocks() {
+        val message = "Título: Hola, ¿qué tal? Esta es una notificación larga para el reloj."
+        val frames = FreeFitProtocol.notificationFrames(5, message)
+        val bytes = message.toByteArray(Charsets.UTF_8)
+        val expectedChunks = bytes.size / 17 + 1
+        assertEquals(expectedChunks, frames.size)
+        val rebuilt = ByteArray(bytes.size)
+        frames.forEachIndexed { index, frame ->
+            assertEquals(0x73.toByte(), frame[0])
+            assertEquals(index.toByte(), frame[1])
+            assertEquals(5.toByte(), frame[2])
+            val payload = frame.copyOfRange(3, frame.size)
+            assertTrue(payload.size <= 17)
+            System.arraycopy(payload, 0, rebuilt, index * 17, payload.size)
+        }
+        assertArrayEquals(bytes, rebuilt)
+        assertEquals(17 + 3, frames[0].size)
+        assertTrue(FreeFitProtocol.notificationFrames(5, "").isEmpty())
+    }
+
+    @Test
+    fun qiblaNavigationAndWomenHealthFramesMatchObservedLayout() {
+        assertArrayEquals(
+            byteArrayOf((-70).toByte(), 0, 0x2C, 0x01),
+            FreeFitProtocol.qiblaDirection(300),
+        )
+        assertArrayEquals(
+            byteArrayOf((-70).toByte(), 0, 0x00, 0x00),
+            FreeFitProtocol.qiblaDirection(360),
+        )
+        assertArrayEquals(
+            byteArrayOf((-76).toByte(), 2, 0x01, 0x2C, 5) + "Hola!".toByteArray(),
+            FreeFitProtocol.navigationInfo(icon = 2, distanceMeters = 300, text = "Hola!"),
+        )
+        assertEquals(null, FreeFitProtocol.navigationInfo(0, 10, "   "))
+
+        val women = FreeFitProtocol.womenHealthFrame(
+            periodLength = 5,
+            cycleLength = 28,
+            year = 2026,
+            month = 12,
+            day = 25,
+            deviceNotice = true,
+            ovulationNotice = false,
+        )
+        assertEquals(20, women.size)
+        assertArrayEquals(
+            byteArrayOf(
+                9, 5, 28,
+                0x07, 0xEA.toByte(),
+                12, 25,
+                1, 1, 1, 1,
+                1, 0,
+                0, 0, 0, 0, 0, 0, 0,
+            ),
+            women,
+        )
     }
 }

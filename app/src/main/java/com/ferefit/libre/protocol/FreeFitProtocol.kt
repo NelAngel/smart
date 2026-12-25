@@ -6,8 +6,6 @@ import kotlin.math.roundToInt
 data class MeasurementRecord(
     val timestampMillis: Long,
     val heartRate: Int?,
-    val highBloodPressure: Int?,
-    val lowBloodPressure: Int?,
     val bloodOxygen: Int?,
 )
 
@@ -34,13 +32,10 @@ sealed interface IncomingEvent {
     data class SleepDetail(val segments: List<SleepSegment>, val end: Boolean) : IncomingEvent
     data class RealtimeHeart(
         val heartRate: Int,
-        val highBloodPressure: Int,
-        val lowBloodPressure: Int,
         val bloodOxygen: Int,
         val averageHeartRate: Int,
         val highHeartRate: Int,
         val lowHeartRate: Int,
-        val bloodSugar: Int?,
     ) : IncomingEvent
     data class RealtimeSteps(val steps: Int, val calories: Int, val distance: Int) : IncomingEvent
     data class SportDetail(val record: StepsRecord) : IncomingEvent
@@ -62,6 +57,9 @@ object FreeFitProtocol {
     const val COMMAND_QUERY_VERSION: Byte = 0x1F
     const val COMMAND_REALTIME_STEP_SWITCH: Byte = 0x31
     const val COMMAND_REALTIME_MEASURE: Byte = 0x60
+    const val COMMAND_MSG_PUSH: Byte = 0x73
+    const val COMMAND_NAVI_INFO: Byte = 0xB4.toByte()
+    const val COMMAND_PRAYER: Byte = 0xBA.toByte()
     const val COMMAND_INIT_START: Byte = 0x9C.toByte()
 
     fun initStart(): ByteArray = byteArrayOf(COMMAND_INIT_START, 0)
@@ -196,10 +194,91 @@ object FreeFitProtocol {
         frame[0] = COMMAND_USER_INFO
         frame[1] = 2
         val notification = if (notificationsEnabled) 1 else 0
-        frame[6] = notification.toByte()
-        frame[7] = notification.toByte()
+        // Aplicaciones con aviso permitido: skype, line, llamadas, SMS, WeChat, QQ,
+        // KakaoTalk, Facebook, Twitter, WhatsApp, LinkedIn, Instagram y otros.
+        for (index in intArrayOf(2, 3, 6, 7, 8, 9, 10, 11, 12, 13, 14, 19, 20)) {
+            frame[index] = notification.toByte()
+        }
         frame[16] = if (handsUpScreenOn) 1 else 0
-        frame[20] = notification.toByte()
+        // Zalo = 1, Messenger = 2 en el mismo byte.
+        frame[21] = if (notificationsEnabled) 3 else 0
+        return frame
+    }
+
+    fun notificationFrames(flag: Int, message: String): List<ByteArray> {
+        if (message.isEmpty()) return emptyList()
+        val bytes = message.toByteArray(Charsets.UTF_8)
+        val chunkSize = 17
+        val fullChunks = bytes.size / chunkSize
+        val remainder = bytes.size % chunkSize
+        val frames = ArrayList<ByteArray>(fullChunks + 1)
+        for (chunkIndex in 0..fullChunks) {
+            val size = if (chunkIndex < fullChunks) chunkSize else remainder
+            val frame = ByteArray(3 + size)
+            frame[0] = COMMAND_MSG_PUSH
+            frame[1] = chunkIndex.toByte()
+            frame[2] = flag.toByte()
+            if (size > 0) {
+                System.arraycopy(bytes, chunkIndex * chunkSize, frame, 3, size)
+            }
+            frames.add(frame)
+        }
+        return frames
+    }
+
+    fun qiblaDirection(degrees: Int): ByteArray {
+        val angle = ((degrees % 360) + 360) % 360
+        return byteArrayOf(
+            COMMAND_PRAYER,
+            0,
+            (angle and 0xFF).toByte(),
+            ((angle shr 8) and 0xFF).toByte(),
+        )
+    }
+
+    fun womenHealthFrame(
+        periodLength: Int,
+        cycleLength: Int,
+        year: Int,
+        month: Int,
+        day: Int,
+        deviceNotice: Boolean,
+        ovulationNotice: Boolean,
+    ): ByteArray {
+        val frame = ByteArray(20)
+        frame[0] = 9
+        frame[1] = periodLength.coerceIn(1, 10).toByte()
+        frame[2] = cycleLength.coerceIn(20, 45).toByte()
+        frame[3] = ((year shr 8) and 0xFF).toByte()
+        frame[4] = (year and 0xFF).toByte()
+        frame[5] = month.toByte()
+        frame[6] = day.toByte()
+        frame[7] = 1
+        frame[8] = 1
+        frame[9] = 1
+        frame[10] = 1
+        frame[11] = if (deviceNotice) 1 else 0
+        frame[12] = if (ovulationNotice) 1 else 0
+        return frame
+    }
+
+    fun navigationInfo(
+        icon: Int,
+        distanceMeters: Int,
+        text: String,
+        maxTextBytes: Int = 127,
+    ): ByteArray? {
+        val clean = text.trim()
+        if (clean.isEmpty()) return null
+        val bytes = FreeFitCodec.truncateUtf8(clean, maxTextBytes).toByteArray(Charsets.UTF_8)
+        if (bytes.isEmpty()) return null
+        val frame = ByteArray(bytes.size + 5)
+        frame[0] = COMMAND_NAVI_INFO
+        frame[1] = icon.toByte()
+        frame[2] = ((distanceMeters shr 8) and 0xFF).toByte()
+        frame[3] = (distanceMeters and 0xFF).toByte()
+        frame[4] = bytes.size.toByte()
+        System.arraycopy(bytes, 0, frame, 5, bytes.size)
         return frame
     }
 
@@ -332,15 +411,11 @@ object FreeFitProtocol {
         val first = MeasurementRecord(
             timestampMillis = readIntBE(frame, 3).toLong() * 1000L,
             heartRate = frame[7].toInt() and 0xFF,
-            highBloodPressure = frame[8].toInt() and 0xFF,
-            lowBloodPressure = frame[9].toInt() and 0xFF,
             bloodOxygen = frame[10].toInt() and 0xFF,
         )
         val second = MeasurementRecord(
             timestampMillis = readIntBE(frame, 11).toLong() * 1000L,
             heartRate = frame[15].toInt() and 0xFF,
-            highBloodPressure = frame[16].toInt() and 0xFF,
-            lowBloodPressure = frame[17].toInt() and 0xFF,
             bloodOxygen = frame[18].toInt() and 0xFF,
         )
         return IncomingEvent.MeasurementDetail(listOf(first, second).filter { it.timestampMillis > 0L }, end = false)
@@ -368,13 +443,10 @@ object FreeFitProtocol {
         if (frame.size < 8) return IncomingEvent.Unknown(frame)
         return IncomingEvent.RealtimeHeart(
             heartRate = frame[1].toInt() and 0xFF,
-            highBloodPressure = frame[2].toInt() and 0xFF,
-            lowBloodPressure = frame[3].toInt() and 0xFF,
             bloodOxygen = frame[4].toInt() and 0xFF,
             averageHeartRate = frame[5].toInt() and 0xFF,
             highHeartRate = frame[6].toInt() and 0xFF,
             lowHeartRate = frame[7].toInt() and 0xFF,
-            bloodSugar = if (frame.size > 8) frame[8].toInt() and 0xFF else null,
         )
     }
 

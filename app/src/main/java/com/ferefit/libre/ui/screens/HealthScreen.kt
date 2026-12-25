@@ -50,47 +50,29 @@ fun HealthScreen(repo: AppRepository, syncManager: SyncManager) {
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             MetricCard(
-                title = "Presión arterial",
-                value = if (repo.systolic != null && repo.diastolic != null) {
-                    "${repo.systolic}/${repo.diastolic}"
-                } else {
-                    "—"
-                },
-                unit = "mmHg",
-                modifier = Modifier.weight(1f),
-            )
-            MetricCard(
-                title = "Temperatura",
-                value = repo.temperature?.let { "%.1f".format(it) } ?: "—",
-                unit = "°C",
-                modifier = Modifier.weight(1f),
-            )
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            MetricCard(
-                title = "Glucosa",
-                value = repo.glucose?.toString() ?: "—",
-                unit = "mg/dL",
-                modifier = Modifier.weight(1f),
-            )
-            MetricCard(
                 title = "Peso",
                 value = "%.1f".format(repo.weightKg),
                 unit = "kg",
                 modifier = Modifier.weight(1f),
             )
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             MetricCard(
                 title = "Sueño",
                 value = repo.sleepHours?.let { "%.1f".format(it) } ?: "—",
                 unit = "horas",
                 modifier = Modifier.weight(1f),
             )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             MetricCard(
                 title = "Pasos",
                 value = repo.steps?.toString() ?: "—",
                 unit = "hoy",
+                modifier = Modifier.weight(1f),
+            )
+            MetricCard(
+                title = "Calorías",
+                value = repo.calories?.toString() ?: "—",
+                unit = "kcal",
                 modifier = Modifier.weight(1f),
             )
         }

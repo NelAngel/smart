@@ -1,5 +1,6 @@
 package com.ferefit.libre.ui.screens
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -25,12 +26,17 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.ferefit.libre.data.AppRepository
 import com.ferefit.libre.sync.SyncManager
+import com.ferefit.libre.ui.AppModule
 import com.ferefit.libre.ui.SectionTitle
 import com.ferefit.libre.ui.SyncStatusCard
 import com.ferefit.libre.ui.ToggleRow
 
 @Composable
-fun SettingsScreen(repo: AppRepository, syncManager: SyncManager) {
+fun SettingsScreen(
+    repo: AppRepository,
+    syncManager: SyncManager,
+    onOpenModule: (AppModule) -> Unit,
+) {
     var name by remember { mutableStateOf(repo.userName) }
     var age by remember { mutableStateOf(repo.age.toString()) }
     var height by remember { mutableStateOf(repo.heightCm.toString()) }
@@ -156,23 +162,29 @@ fun SettingsScreen(repo: AppRepository, syncManager: SyncManager) {
             }
         }
 
-        SectionTitle("Módulos de la app original en preparación")
+        SectionTitle("Módulos")
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(
-                    "Traducción e IA" to "Traducción en tiempo real y conversaciones",
-                    "Mapas y navegación" to "Rutas, GPS y mapas",
-                    "Oración y Corán" to "Horarios, qibla y Corán",
-                    "Ruido blanco" to "Sonidos para dormir y concentrarse",
-                    "Salud femenina" to "Registro y recordatorios",
-                    "Tienda de esferas" to "Esferas y fondos personalizados",
-                ).forEach { (title, subtitle) ->
-                    Column {
-                        Text(text = title, style = MaterialTheme.typography.titleSmall)
+                AppModule.entries.forEach { module ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onOpenModule(module) }
+                            .padding(vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(text = module.title, style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                text = module.subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                         Text(
-                            text = subtitle,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            text = "Abrir ›",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
                         )
                     }
                 }

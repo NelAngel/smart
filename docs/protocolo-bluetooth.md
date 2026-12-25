@@ -151,8 +151,24 @@ hexadecimal sin signo cuando aplica.
   89 = `0x59`).
 - **Ajustes de dispositivo** (`configDeviceSettings`): 22 bytes
   `[02][02][skype][line][longTimeSit][enableLongTimeSit][callNotice][smsNotice][weChat][qq][kakaoTalk][facebook][twitter][whatsApp][linkedIn][heartRateMonitor][handsUpScreenOn][heartRateLoopMonitor][intervalTime][instagram][otherPush][zalo+messenger]`.
-  La app actual envía solo los campos de notificaciones y levantar muñeca,
-  dejando el resto en cero.
+  La app actual activa los bytes de notificaciones `2, 3, 6..14, 19, 20` y
+  `21=3` (Zalo + Messenger) cuando las notificaciones están activadas, y `16`
+  según levantar muñeca; el resto queda en cero.
+- **Notificaciones del teléfono** (`sendMessage`): el texto UTF-8 se divide en
+  bloques de 17 bytes y cada bloque se envía como
+  `[73][índiceBloque][flagApp][hasta 17 bytes]`. El contenido es
+  `título[:23 bytes] + ":" + texto[:240 bytes]`; las apps se codifican como
+  WhatsApp=5, WeChat=2, SMS=1, Twitter=7, QQ=3, Facebook=6, DingTalk=4 y
+  resto=8. El servicio `WatchNotificationService` de la app actual reenvía las
+  notificaciones con este formato, ignorando resúmenes de grupo y su propio
+  paquete.
+- **Qibla** (`syncQiblaDirection`): `[BA][00][ángulo Bajo][ángulo Alto]`
+  (`0xBA` = -70), con el ángulo en grados 0..359 calculado hacia la Kaaba
+  (21.4225, 39.8262).
+- **Navegación** (`setNaviInfo`): `[B4][icono][distancia Hi][distancia Lo][len][texto UTF-8]`
+  (`0xB4` = -76), con el texto recortado a 127 bytes; no se envía si está vacío.
+- **Salud femenina** (`womenHealthByJL`): 20 bytes
+  `[09][díasRegla][díasCiclo][año Hi][año Lo][mes][día][1][1][1][1][avisoRegla][avisoOvulación][0...]`.
 - **Anti-pérdida**: `[70][0/1]`. **Buscar pulsera**: `[51][0/1]`.
 - **Consulta de batería**: `[14]`. **Versión**: `[1F]`.
 - **Consulta de mediciones**: `[16][año-2000][mes][día]`.
@@ -166,16 +182,16 @@ hexadecimal sin signo cuando aplica.
 - `0x94` batería: `[1]` porcentaje.
 - `0x9F` versión: bytes `[12]`, `[13]` y `[14]` como mayor, menor, parche.
 - `0x96` detalle de medición: al menos 19 bytes; si `[1]==[2]==FF` es fin.
-  Contiene dos registros: timestamp 4B BE en `[3..6]`, pulso `[7]`, presión
-  sistólica `[8]`, diastólica `[9]`, SpO2 `[10]`; segundo registro con
-  timestamp en `[11..14]`, pulso `[15]`, sistólica `[16]`, diastólica `[17]`,
-  SpO2 `[18]`.
+  Contiene dos registros: timestamp 4B BE en `[3..6]`, pulso `[7]`, SpO2
+  `[10]`; segundo registro con timestamp en `[11..14]`, pulso `[15]`, SpO2
+  `[18]`. Los bytes intermedios de presión arterial ya no se interpretan ni se
+  muestran en la app actual.
 - `0x95` detalle de sueño: al menos 15 bytes; si `[1]==[2]==FF` es fin. Dos
   segmentos: inicio 4B BE en `[3..6]`, minutos `[7]`, tipo `[8]`; segundo con
   inicio en `[9..12]`, minutos `[13]`, tipo `[14]`.
-- `0xE1` pulso en tiempo real: `[1]` pulso, `[2]` sistólica, `[3]` diastólica,
-  `[4]` SpO2, `[5]` pulso medio, `[6]` máximo, `[7]` mínimo, `[8]` glucosa si
-  existe.
+- `0xE1` pulso en tiempo real: `[1]` pulso, `[4]` SpO2, `[5]` pulso medio,
+  `[6]` máximo, `[7]` mínimo. Los bytes `[2]`, `[3]` (presión) y `[8]`
+  (glucosa) se ignoran en la app actual.
 - `0xB3`/`0xB2` pasos en tiempo real: al menos 12 bytes y `[1]==1`; pasos 4B BE
   en `[2..5]`, calorías 2B BE en `[6..7]`, distancia 4B BE en `[8..11]`.
 - `0x93` detalle de deporte: año `[1]+2000`, mes `[2]`, día `[3]`, hora `[4]`
@@ -197,6 +213,23 @@ hexadecimal sin signo cuando aplica.
   `InputStream`/`OutputStream`; detecta datos por un hilo y notifica con
   `CallBack`.
 
+## Módulos locales implementados
+
+- **Oración y Corán** (`module/prayer`): cálculo de horarios con algoritmo solar
+  observado (MWL, ISNA, Egipto, Karachi, Umm al-Qura, Turquía, Londres,
+  Singapur, Jafari), qibla y suras breves/tasbih sin conexión.
+- **Ruido blanco** (`module/whitenoise`): síntesis PCM con `AudioTrack` de
+  ruido blanco, rosa, marrón, lluvia, olas y ventilador, con volumen y
+  temporizador.
+- **Salud femenina** (`module/women`): predicción de ciclo, ventana fértil,
+  registro e historial en preferencias locales.
+- **Mapas y navegación** (`module/maps`): cálculo de distancia ortodrómica,
+  rumbo, destinos guardados y envío de `setNaviInfo`.
+- **Traducción e IA** (`module/ai`): traductor ES↔EN sin conexión, TTS local y
+  asistente de respuestas locales.
+- **Tienda de esferas** (`ui/screens/WatchFaceStoreScreen.kt`): catálogo y
+  vistas previas locales; el envío de esferas al reloj sigue pendiente.
+
 ## Pendiente de verificar con el dispositivo físico
 
 - Modelo exacto del reloj/pulsera y familia de protocolo real.
@@ -205,5 +238,9 @@ hexadecimal sin signo cuando aplica.
   0/1 de notificaciones son la interpretación de la app actual).
 - Formato completo de esferas personalizadas (`DIAL_SET`/`ZK_DIAL`), esferas
   del sistema y transmisión de imágenes.
+- Recepción real de notificaciones `0x73` en el reloj (índices de bloque,
+  flags de app y tiempos de 100 ms).
+- Tramas de qibla (`0xBA`), navegación (`0xB4`) y salud femenina (`0x09`), y
+  formato de `setPrayerTime` si se quiere enviar la configuración de oración.
 - Protocolos JL/ZK, SPP clásico, OTA y diagnóstico.
 - Paquetes de salud/deporte adicionales y cifrado/autenticación si existe.

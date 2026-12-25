@@ -43,13 +43,11 @@ class AppRepository(context: Context) {
     var calories by mutableStateOf<Int?>(null)
     var heartRate by mutableStateOf<Int?>(null)
     var spo2 by mutableStateOf<Int?>(null)
-    var systolic by mutableStateOf<Int?>(null)
-    var diastolic by mutableStateOf<Int?>(null)
-    var temperature by mutableStateOf<Double?>(null)
-    var glucose by mutableStateOf<Int?>(null)
     var sleepHours by mutableStateOf<Double?>(null)
     var weeklySteps by mutableStateOf<List<Int>>(emptyList())
     var heartRateSeries by mutableStateOf<List<Int>>(emptyList())
+    var lastLatitude by mutableStateOf<Double?>(prefs.getString("last_lat", null)?.toDoubleOrNull())
+    var lastLongitude by mutableStateOf<Double?>(prefs.getString("last_lng", null)?.toDoubleOrNull())
 
     val weekLabels = listOf("L", "M", "X", "J", "V", "S", "D")
 
@@ -57,6 +55,11 @@ class AppRepository(context: Context) {
         WatchFace("clasico", "Clásico", "Analógico con fecha"),
         WatchFace("deportivo", "Deportivo", "Pasos, ritmo y batería"),
         WatchFace("minimalista", "Minimalista", "Solo hora y minutos"),
+        WatchFace("digital", "Digital", "Hora digital y fecha completa"),
+        WatchFace("neon", "Neón", "Manecillas luminosas sobre fondo oscuro"),
+        WatchFace("aurora", "Aurora", "Degradado azul y verde con hora"),
+        WatchFace("cronografo", "Cronógrafo", "Esfera deportiva con subesferas"),
+        WatchFace("floral", "Floral", "Decoración suave en tonos cálidos"),
     )
 
     val workouts = mutableStateListOf<Workout>()
@@ -68,8 +71,7 @@ class AppRepository(context: Context) {
     private val sleepSegments = mutableMapOf<Long, SleepSegment>()
 
     fun hasMeasurements(): Boolean =
-        steps != null || heartRate != null || spo2 != null || sleepHours != null ||
-            temperature != null || glucose != null || systolic != null
+        steps != null || heartRate != null || spo2 != null || sleepHours != null
 
     fun completeOnboarding(
         name: String,
@@ -170,6 +172,19 @@ class AppRepository(context: Context) {
         prefs.edit().putString("location_label", clean).apply()
     }
 
+    fun updateCoordinates(latitude: Double, longitude: Double) {
+        if (!latitude.isFinite() || !longitude.isFinite()) return
+        if (latitude !in -90.0..90.0 || longitude !in -180.0..180.0) return
+        lastLatitude = latitude
+        lastLongitude = longitude
+        prefs.edit()
+            .putString("last_lat", latitude.toString())
+            .putString("last_lng", longitude.toString())
+            .apply()
+    }
+
+    fun hasCoordinates(): Boolean = lastLatitude != null && lastLongitude != null
+
     fun setWatchFace(id: String) {
         selectedWatchFace = id
         prefs.edit().putString("watch_face", id).apply()
@@ -260,10 +275,6 @@ class AppRepository(context: Context) {
             heartRate = it
             appendHeartRate(it)
         }
-        if ((latest.highBloodPressure ?: 0) in 50..260 && (latest.lowBloodPressure ?: 0) in 30..200) {
-            systolic = latest.highBloodPressure
-            diastolic = latest.lowBloodPressure
-        }
         latest.bloodOxygen?.takeIf { it in 50..100 }?.let { spo2 = it }
         markSynced()
     }
@@ -282,14 +293,9 @@ class AppRepository(context: Context) {
             heartRate = event.heartRate
             appendHeartRate(event.heartRate)
         }
-        if (event.highBloodPressure in 50..260 && event.lowBloodPressure in 30..200) {
-            systolic = event.highBloodPressure
-            diastolic = event.lowBloodPressure
-        }
         if (event.bloodOxygen in 50..100) {
             spo2 = event.bloodOxygen
         }
-        event.bloodSugar?.takeIf { it in 20..600 }?.let { glucose = it }
     }
 
     fun applySteps(stepsValue: Int, caloriesValue: Int) {

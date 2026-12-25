@@ -6,6 +6,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.ferefit.libre.ble.BleManager
 import com.ferefit.libre.data.AppRepository
+import com.ferefit.libre.data.ResolvedLocation
+import com.ferefit.libre.module.prayer.QiblaCalculator
 import com.ferefit.libre.protocol.FreeFitProtocol
 import com.ferefit.libre.protocol.IncomingEvent
 import java.util.Calendar
@@ -40,6 +42,7 @@ enum class SyncOperation(val label: String) {
     AntiLost("Alerta anti-pérdida"),
     FindPhone("Vibrar al buscar teléfono"),
     Alarms("Alarmas"),
+    WomenHealth("Salud femenina"),
     WatchFace("Esfera"),
     RequestMeasurements("Solicitar mediciones"),
 }
@@ -73,7 +76,8 @@ class SyncManager(
     private val repo: AppRepository,
     private val transport: DeviceTransport,
     private val scope: CoroutineScope,
-    private val locationProvider: (suspend () -> String?)? = null,
+    private val locationProvider: (suspend () -> ResolvedLocation?)? = null,
+    private val womenHealthProvider: (() -> ByteArray?)? = null,
 ) {
     var phase by mutableStateOf(SyncPhase.Idle)
         private set
@@ -119,6 +123,48 @@ class SyncManager(
             return
         }
         startSync(listOf(SyncOperation.RequestMeasurements), "solicitud de mediciones")
+    }
+
+    fun sendNavigationInfo(text: String, distanceMeters: Int, icon: Int = 0) {
+        val frame = FreeFitProtocol.navigationInfo(icon, distanceMeters.coerceAtLeast(0), text)
+        if (frame == null) {
+            message = "Indica un destino para enviar la navegación"
+            return
+        }
+        if (!transport.isReady) {
+            message = "Conecta el reloj para enviar la navegación"
+            return
+        }
+        scope.launch {
+            message = if (transport.send(frame)) {
+                "Navegación enviada al reloj"
+            } else {
+                "No se pudo enviar la navegación al reloj"
+            }
+        }
+    }
+
+    fun sendQiblaDirection(degrees: Int) {
+        if (!transport.isReady) {
+            message = "Conecta el reloj para enviar la qibla"
+            return
+        }
+        val frame = FreeFitProtocol.qiblaDirection(degrees)
+        scope.launch {
+            message = if (transport.send(frame)) {
+                "Qibla enviada al reloj ($degrees°)"
+            } else {
+                "No se pudo enviar la qibla al reloj"
+            }
+        }
+    }
+
+    fun syncWomenHealthNow() {
+        if (repo.connectedAddress == null) {
+            message = "Conecta el reloj primero"
+            return
+        }
+        startSync(listOf(SyncOperation.WomenHealth), "salud femenina")
     }
 
     fun onDeviceData(frame: ByteArray) {
@@ -236,6 +282,21 @@ class SyncManager(
                 "No se pudo enviar la vibración al buscar teléfono",
             )
             SyncOperation.Alarms -> syncAlarms()
+            SyncOperation.WomenHealth -> {
+                val frame = womenHealthProvider?.invoke()
+                if (frame == null) {
+                    ExecutionResult(
+                        SyncStepStatus.Done,
+                        "Salud femenina: sin fecha de inicio configurada",
+                    )
+                } else {
+                    sendSingle(
+                        frame,
+                        "Salud femenina enviada al reloj",
+                        "No se pudo enviar la salud femenina",
+                    )
+                }
+            }
             SyncOperation.WatchFace -> ExecutionResult(
                 SyncStepStatus.Unavailable,
                 "Cambio de esfera todavía no implementado para este protocolo",
@@ -294,24 +355,31 @@ class SyncManager(
     }
 
     private suspend fun syncLocation(): ExecutionResult {
-        val label = repo.locationLabel
-        val resolved = if (label.isNullOrBlank()) {
-            locationProvider?.invoke()?.trim()?.takeIf { it.isNotEmpty() }
+        val savedLabel = repo.locationLabel?.trim()?.takeIf { it.isNotEmpty() }
+        val resolved = if (savedLabel == null) {
+            locationProvider?.invoke()
         } else {
             null
         }
-        val target = if (label.isNullOrBlank()) resolved else label
-        if (target.isNullOrBlank()) {
+        val target = savedLabel ?: resolved?.label?.trim()?.takeIf { it.isNotEmpty() }
+        if (resolved != null) {
+            repo.applyResolvedLocation(resolved.label)
+            repo.updateCoordinates(resolved.latitude, resolved.longitude)
+        }
+        if (target == null) {
             return ExecutionResult(
                 SyncStepStatus.Done,
                 "Zona horaria enviada con la hora; activa la ubicación para enviarla al reloj",
             )
         }
-        if (label.isNullOrBlank()) {
-            repo.applyResolvedLocation(target)
+        val frames = ArrayList<ByteArray>()
+        frames.addAll(FreeFitProtocol.locationFrames(target))
+        val latitude = resolved?.latitude ?: repo.lastLatitude
+        val longitude = resolved?.longitude ?: repo.lastLongitude
+        if (latitude != null && longitude != null) {
+            frames.add(FreeFitProtocol.qiblaDirection(QiblaCalculator.direction(latitude, longitude)))
         }
-        val frames = FreeFitProtocol.locationFrames(target)
-        return if (sendFrames(frames)) {
+        return if (frames.isNotEmpty() && sendFrames(frames)) {
             ExecutionResult(SyncStepStatus.Done, "Ubicación enviada: $target")
         } else {
             ExecutionResult(SyncStepStatus.Failed, "No se pudo enviar la ubicación")
@@ -395,6 +463,7 @@ class SyncManager(
             SyncOperation.Settings,
             SyncOperation.FindPhone,
             SyncOperation.Alarms,
+            SyncOperation.WomenHealth,
             SyncOperation.RequestMeasurements,
         )
     }

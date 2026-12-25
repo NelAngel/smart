@@ -42,6 +42,22 @@ object FreeFitCodec {
         return sum8(frame, 0, frame.lastIndex) == frame.last()
     }
 
+    fun truncateUtf8(text: String, maxBytes: Int): String {
+        val utf8 = text.toByteArray(Charsets.UTF_8)
+        if (utf8.size <= maxBytes) return text
+        if (maxBytes <= 3) return ""
+        val limit = maxBytes - 3
+        val builder = StringBuilder()
+        var used = 0
+        for (character in text) {
+            val size = character.toString().toByteArray(Charsets.UTF_8).size
+            if (used + size > limit) break
+            builder.append(character)
+            used += size
+        }
+        return builder.append("...").toString()
+    }
+
     fun initStartFrame(): ByteArray =
         byteArrayOf(FreeFitCommands.INIT_START, 0)
 }
