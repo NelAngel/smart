@@ -17,17 +17,23 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import com.ferefit.libre.ble.BleManager
 import com.ferefit.libre.data.AppRepository
+import com.ferefit.libre.data.LocationHelper
+import com.ferefit.libre.sync.BleDeviceTransport
+import com.ferefit.libre.sync.SyncManager
 import com.ferefit.libre.ui.screens.DeviceScreen
 import com.ferefit.libre.ui.screens.HealthScreen
 import com.ferefit.libre.ui.screens.HomeScreen
+import com.ferefit.libre.ui.screens.OnboardingScreen
 import com.ferefit.libre.ui.screens.SettingsScreen
 import com.ferefit.libre.ui.screens.SportScreen
 import com.ferefit.libre.ui.theme.FereFitTheme
@@ -55,9 +61,40 @@ private enum class AppTab(val label: String) {
 @Composable
 private fun MainApp(repo: AppRepository) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val bleManager = remember { BleManager(context) }
+    val syncManager = remember {
+        SyncManager(
+            repo = repo,
+            transport = BleDeviceTransport(bleManager),
+            scope = scope,
+            locationProvider = { LocationHelper.resolveLabel(context) },
+        )
+    }
     var tab by remember { mutableStateOf(AppTab.Home) }
-    var connectedAddress by remember { mutableStateOf<String?>(null) }
+
+    DisposableEffect(bleManager, syncManager) {
+        bleManager.onData = { frame -> syncManager.onDeviceData(frame) }
+        bleManager.onConnected = { address, name -> repo.connectDevice(address, name) }
+        bleManager.onReady = { syncManager.onDeviceReady() }
+        bleManager.onDisconnected = {
+            repo.disconnectDevice()
+            syncManager.onDeviceDisconnected()
+        }
+        onDispose {
+            bleManager.onData = null
+            bleManager.onConnected = null
+            bleManager.onReady = null
+            bleManager.onDisconnected = null
+            bleManager.disconnect()
+            syncManager.onDeviceDisconnected()
+        }
+    }
+
+    if (!repo.onboardingDone) {
+        OnboardingScreen(repo)
+        return
+    }
 
     Scaffold(
         bottomBar = {
@@ -88,18 +125,17 @@ private fun MainApp(repo: AppRepository) {
             when (tab) {
                 AppTab.Home -> HomeScreen(
                     repo = repo,
-                    deviceConnected = connectedAddress != null,
+                    syncManager = syncManager,
                     onOpenDevice = { tab = AppTab.Device },
                 )
-                AppTab.Health -> HealthScreen(repo)
+                AppTab.Health -> HealthScreen(repo, syncManager)
                 AppTab.Sport -> SportScreen(repo)
                 AppTab.Device -> DeviceScreen(
                     repo = repo,
                     bleManager = bleManager,
-                    connectedAddress = connectedAddress,
-                    onConnected = { connectedAddress = it },
+                    syncManager = syncManager,
                 )
-                AppTab.Settings -> SettingsScreen(repo)
+                AppTab.Settings -> SettingsScreen(repo, syncManager)
             }
         }
     }

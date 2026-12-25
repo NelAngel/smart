@@ -8,9 +8,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -22,6 +24,10 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
+import com.ferefit.libre.data.AppRepository
+import com.ferefit.libre.sync.SyncManager
+import com.ferefit.libre.sync.SyncPhase
+import com.ferefit.libre.sync.SyncStepStatus
 
 @Composable
 fun SectionTitle(text: String, modifier: Modifier = Modifier) {
@@ -147,6 +153,64 @@ fun ToggleRow(
             Text(text = subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
+fun SyncStatusCard(repo: AppRepository, syncManager: SyncManager, modifier: Modifier = Modifier) {
+    val connected = repo.connectedAddress != null
+    val phaseLabel = when (syncManager.phase) {
+        SyncPhase.Idle -> "Sin sincronizar"
+        SyncPhase.Syncing -> "Sincronizando"
+        SyncPhase.Synced -> "Sincronizado"
+        SyncPhase.WaitingProtocol -> "Esperando protocolo compatible"
+        SyncPhase.Partial -> "Sincronización parcial"
+    }
+    Card(modifier = modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(text = "Estado del reloj", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = if (connected) "Conectado" else "Desconectado",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (connected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Text(text = repo.boundDeviceName ?: "Ningún reloj vinculado", style = MaterialTheme.typography.bodyMedium)
+            Text(text = phaseLabel, style = MaterialTheme.typography.labelLarge)
+            Text(
+                text = syncManager.message,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (syncManager.steps.isNotEmpty()) {
+                syncManager.steps.forEach { step ->
+                    val mark = when (step.status) {
+                        SyncStepStatus.Done -> "✓"
+                        SyncStepStatus.Running -> "…"
+                        SyncStepStatus.Failed, SyncStepStatus.WaitingProtocol, SyncStepStatus.Unavailable -> "!"
+                        SyncStepStatus.Pending -> "·"
+                    }
+                    Text(
+                        text = "$mark ${step.label}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { syncManager.syncNow() }, enabled = connected) {
+                    Text("Sincronizar ahora")
+                }
+                OutlinedButton(onClick = { syncManager.requestMeasurementsNow() }, enabled = connected) {
+                    Text("Pedir mediciones")
+                }
+            }
+        }
     }
 }
 

@@ -5,17 +5,30 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.ferefit.libre.protocol.IncomingEvent
+import com.ferefit.libre.protocol.MeasurementRecord
+import com.ferefit.libre.protocol.StepsRecord
+import com.ferefit.libre.protocol.SleepSegment
+import java.util.Calendar
 
 class AppRepository(context: Context) {
     private val prefs = context.getSharedPreferences("ferefit_libre", Context.MODE_PRIVATE)
 
-    var userName by mutableStateOf(prefs.getString("user_name", "Usuario") ?: "Usuario")
-    var heightCm by mutableStateOf(prefs.getInt("height_cm", 170))
-    var weightKg by mutableStateOf(prefs.getFloat("weight_kg", 72.4f))
+    var onboardingDone by mutableStateOf(prefs.getBoolean("onboarding_done", false))
+    var userName by mutableStateOf(prefs.getString("user_name", "") ?: "")
+    var age by mutableStateOf(prefs.getInt("age", 0))
+    var gender by mutableStateOf(prefs.getString("gender", "Otro") ?: "Otro")
+    var heightCm by mutableStateOf(prefs.getInt("height_cm", 0))
+    var weightKg by mutableStateOf(prefs.getFloat("weight_kg", 0f))
     var dailyGoalSteps by mutableStateOf(prefs.getInt("goal_steps", 8000))
     var unitMetric by mutableStateOf(prefs.getBoolean("unit_metric", true))
+
     var boundDeviceName by mutableStateOf(prefs.getString("device_name", null))
     var boundDeviceAddress by mutableStateOf(prefs.getString("device_address", null))
+    var connectedAddress by mutableStateOf<String?>(null)
+    var batteryPercent by mutableStateOf<Int?>(null)
+    var firmwareVersion by mutableStateOf<String?>(null)
+
     var selectedWatchFace by mutableStateOf(prefs.getString("watch_face", "clasico") ?: "clasico")
     var raiseToWake by mutableStateOf(prefs.getBoolean("raise_to_wake", true))
     var doNotDisturb by mutableStateOf(prefs.getBoolean("dnd", false))
@@ -23,19 +36,22 @@ class AppRepository(context: Context) {
     var notificationsEnabled by mutableStateOf(prefs.getBoolean("notifications", true))
     var findPhoneVibration by mutableStateOf(prefs.getBoolean("find_phone", true))
 
-    val steps = 6842
-    val calories = 312
-    val heartRate = 72
-    val spo2 = 98
-    val systolic = 120
-    val diastolic = 80
-    val temperature = 36.5
-    val glucose = 95
-    val sleepHours = 7.2
+    var locationLabel by mutableStateOf(prefs.getString("location_label", null))
+    var lastSyncAt by mutableStateOf(prefs.getLong("last_sync_at", 0L).takeIf { it > 0L })
 
-    val weeklySteps = listOf(5200, 7400, 6800, 9100, 10200, 8400, 6842)
+    var steps by mutableStateOf<Int?>(null)
+    var calories by mutableStateOf<Int?>(null)
+    var heartRate by mutableStateOf<Int?>(null)
+    var spo2 by mutableStateOf<Int?>(null)
+    var systolic by mutableStateOf<Int?>(null)
+    var diastolic by mutableStateOf<Int?>(null)
+    var temperature by mutableStateOf<Double?>(null)
+    var glucose by mutableStateOf<Int?>(null)
+    var sleepHours by mutableStateOf<Double?>(null)
+    var weeklySteps by mutableStateOf<List<Int>>(emptyList())
+    var heartRateSeries by mutableStateOf<List<Int>>(emptyList())
+
     val weekLabels = listOf("L", "M", "X", "J", "V", "S", "D")
-    val heartRateSeries = listOf(64, 68, 70, 66, 74, 79, 72, 70, 76, 72, 69, 71)
 
     val watchFaces = listOf(
         WatchFace("clasico", "Clásico", "Analógico con fecha"),
@@ -43,30 +59,71 @@ class AppRepository(context: Context) {
         WatchFace("minimalista", "Minimalista", "Solo hora y minutos"),
     )
 
-    val workouts = mutableStateListOf(
-        Workout(1, "Caminata", 2_340, 148, 1_760_000_000_000),
-        Workout(2, "Ciclismo", 3_600, 420, 1_759_913_600_000),
-        Workout(3, "Correr", 1_560, 260, 1_759_827_200_000),
-    )
+    val workouts = mutableStateListOf<Workout>()
+    val alarms = mutableStateListOf<AlarmItem>()
 
-    val alarms = mutableStateListOf(
-        AlarmItem(7, 0, true, "Despertar"),
-        AlarmItem(22, 30, false, "Dormir"),
-    )
+    var localChangeListener: ((String) -> Unit)? = null
 
-    fun saveProfile(name: String, height: Int, weight: Float, goal: Int, metric: Boolean) {
+    private val hourlySteps = mutableMapOf<Int, Pair<Int, Int>>()
+    private val sleepSegments = mutableMapOf<Long, SleepSegment>()
+
+    fun hasMeasurements(): Boolean =
+        steps != null || heartRate != null || spo2 != null || sleepHours != null ||
+            temperature != null || glucose != null || systolic != null
+
+    fun completeOnboarding(
+        name: String,
+        ageValue: Int,
+        height: Int,
+        weight: Float,
+        genderValue: String,
+        goal: Int,
+    ) {
         userName = name
+        age = ageValue
         heightCm = height
         weightKg = weight
+        gender = genderValue
+        dailyGoalSteps = goal
+        onboardingDone = true
+        prefs.edit()
+            .putBoolean("onboarding_done", true)
+            .putString("user_name", name)
+            .putInt("age", ageValue)
+            .putInt("height_cm", height)
+            .putFloat("weight_kg", weight)
+            .putString("gender", genderValue)
+            .putInt("goal_steps", goal)
+            .apply()
+        notifyChange("perfil completado")
+    }
+
+    fun saveProfile(
+        name: String,
+        ageValue: Int,
+        height: Int,
+        weight: Float,
+        genderValue: String,
+        goal: Int,
+        metric: Boolean,
+    ) {
+        userName = name
+        age = ageValue
+        heightCm = height
+        weightKg = weight
+        gender = genderValue
         dailyGoalSteps = goal
         unitMetric = metric
         prefs.edit()
             .putString("user_name", name)
+            .putInt("age", ageValue)
             .putInt("height_cm", height)
             .putFloat("weight_kg", weight)
+            .putString("gender", genderValue)
             .putInt("goal_steps", goal)
             .putBoolean("unit_metric", metric)
             .apply()
+        notifyChange("perfil")
     }
 
     fun bindDevice(name: String?, address: String) {
@@ -79,53 +136,91 @@ class AppRepository(context: Context) {
             .apply()
     }
 
+    fun connectDevice(address: String, name: String?) {
+        bindDevice(name, address)
+        connectedAddress = address
+    }
+
+    fun disconnectDevice() {
+        connectedAddress = null
+    }
+
     fun unbindDevice() {
         boundDeviceName = null
         boundDeviceAddress = null
+        connectedAddress = null
         prefs.edit()
             .remove("device_name")
             .remove("device_address")
             .apply()
     }
 
+    fun setLocation(label: String) {
+        val clean = label.trim().takeIf { it.isNotEmpty() }
+        locationLabel = clean
+        prefs.edit().apply {
+            if (clean == null) remove("location_label") else putString("location_label", clean)
+        }.apply()
+        notifyChange("ubicación")
+    }
+
+    fun applyResolvedLocation(label: String) {
+        val clean = label.trim().takeIf { it.isNotEmpty() } ?: return
+        locationLabel = clean
+        prefs.edit().putString("location_label", clean).apply()
+    }
+
     fun setWatchFace(id: String) {
         selectedWatchFace = id
         prefs.edit().putString("watch_face", id).apply()
+        notifyChange("esfera")
     }
 
     fun updateRaiseToWake(value: Boolean) {
         raiseToWake = value
         prefs.edit().putBoolean("raise_to_wake", value).apply()
+        notifyChange("levantar muñeca")
     }
 
     fun updateDoNotDisturb(value: Boolean) {
         doNotDisturb = value
         prefs.edit().putBoolean("dnd", value).apply()
+        notifyChange("no molestar")
     }
 
     fun updateAntiLost(value: Boolean) {
         antiLost = value
         prefs.edit().putBoolean("anti_lost", value).apply()
+        notifyChange("anti-pérdida")
     }
 
     fun updateNotificationsEnabled(value: Boolean) {
         notificationsEnabled = value
         prefs.edit().putBoolean("notifications", value).apply()
+        notifyChange("notificaciones")
     }
 
     fun updateFindPhoneVibration(value: Boolean) {
         findPhoneVibration = value
         prefs.edit().putBoolean("find_phone", value).apply()
+        notifyChange("vibrar al buscar teléfono")
     }
 
     fun toggleAlarm(index: Int, enabled: Boolean) {
+        if (index !in alarms.indices) return
         val current = alarms[index]
         alarms[index] = current.copy(enabled = enabled)
+        notifyChange("alarma")
+    }
+
+    fun addAlarm(hour: Int, minute: Int, label: String) {
+        alarms.add(AlarmItem(hour, minute, true, label))
+        notifyChange("alarma")
     }
 
     fun addWorkout(type: String, durationSeconds: Int) {
         val minutes = durationSeconds / 60
-        val calories = when (type) {
+        val burned = when (type) {
             "Correr" -> minutes * 9
             "Ciclismo" -> minutes * 7
             else -> minutes * 4
@@ -137,9 +232,96 @@ class AppRepository(context: Context) {
                 id = nextId,
                 type = type,
                 durationSeconds = durationSeconds,
-                calories = calories,
+                calories = burned,
                 timestamp = System.currentTimeMillis(),
             ),
         )
+        notifyChange("entrenamiento")
+    }
+
+    fun markSynced() {
+        lastSyncAt = System.currentTimeMillis()
+        prefs.edit().putLong("last_sync_at", lastSyncAt ?: 0L).apply()
+    }
+
+    fun applyBattery(percent: Int) {
+        if (percent in 0..100) batteryPercent = percent
+    }
+
+    fun applyFirmware(version: String) {
+        firmwareVersion = version
+    }
+
+    fun applyMeasurementDetail(records: List<MeasurementRecord>) {
+        if (records.isEmpty()) return
+        val sorted = records.sortedBy { it.timestampMillis }
+        val latest = sorted.last()
+        latest.heartRate?.takeIf { it in 1..250 }?.let {
+            heartRate = it
+            appendHeartRate(it)
+        }
+        if ((latest.highBloodPressure ?: 0) in 50..260 && (latest.lowBloodPressure ?: 0) in 30..200) {
+            systolic = latest.highBloodPressure
+            diastolic = latest.lowBloodPressure
+        }
+        latest.bloodOxygen?.takeIf { it in 50..100 }?.let { spo2 = it }
+        markSynced()
+    }
+
+    fun applySleepDetail(segments: List<com.ferefit.libre.protocol.SleepSegment>) {
+        segments.forEach { segment ->
+            sleepSegments[segment.startTimeMillis] = segment
+        }
+        if (sleepSegments.isEmpty()) return
+        val totalMinutes = sleepSegments.values.sumOf { it.minutes }
+        sleepHours = totalMinutes / 60.0
+    }
+
+    fun applyRealtimeHeart(event: IncomingEvent.RealtimeHeart) {
+        if (event.heartRate in 1..250) {
+            heartRate = event.heartRate
+            appendHeartRate(event.heartRate)
+        }
+        if (event.highBloodPressure in 50..260 && event.lowBloodPressure in 30..200) {
+            systolic = event.highBloodPressure
+            diastolic = event.lowBloodPressure
+        }
+        if (event.bloodOxygen in 50..100) {
+            spo2 = event.bloodOxygen
+        }
+        event.bloodSugar?.takeIf { it in 20..600 }?.let { glucose = it }
+    }
+
+    fun applySteps(stepsValue: Int, caloriesValue: Int) {
+        if (stepsValue in 0..1_000_000) {
+            steps = stepsValue
+        }
+        if (caloriesValue in 0..100_000) {
+            calories = caloriesValue
+        }
+    }
+
+    fun applySportDetail(record: StepsRecord) {
+        val now = Calendar.getInstance()
+        val todayYear = now.get(Calendar.YEAR)
+        val todayMonth = now.get(Calendar.MONTH) + 1
+        val todayDay = now.get(Calendar.DAY_OF_MONTH)
+        if (record.year != todayYear || record.month != todayMonth || record.day != todayDay) return
+        if (record.hour == null) {
+            steps = record.steps
+            calories = record.calories
+            return
+        }
+        hourlySteps[record.hour] = record.steps to record.calories
+        steps = hourlySteps.values.sumOf { it.first }
+        calories = hourlySteps.values.sumOf { it.second }
+    }
+
+    private fun appendHeartRate(value: Int) {
+        heartRateSeries = (heartRateSeries + value).takeLast(12)
+    }
+
+    private fun notifyChange(reason: String) {
+        localChangeListener?.invoke(reason)
     }
 }

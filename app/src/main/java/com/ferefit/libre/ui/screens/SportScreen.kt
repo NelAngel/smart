@@ -96,7 +96,14 @@ fun SportScreen(repo: AppRepository) {
         }
 
         SectionTitle("Historial")
-        repo.workouts.forEach { workout ->
+        if (repo.workouts.isEmpty()) {
+            Text(
+                text = "Aún no has registrado entrenamientos.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        repo.workouts.takeLast(10).reversed().forEach { workout ->
             Card(modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(14.dp),

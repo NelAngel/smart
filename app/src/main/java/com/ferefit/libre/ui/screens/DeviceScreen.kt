@@ -1,7 +1,7 @@
 package com.ferefit.libre.ui.screens
 
 import android.Manifest
-import android.os.Build
+import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -12,48 +12,63 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.ferefit.libre.ble.BleManager
+import com.ferefit.libre.ble.BlePermissions
 import com.ferefit.libre.ble.GattServiceInfo
 import com.ferefit.libre.ble.ScannedDevice
 import com.ferefit.libre.data.AppRepository
+import com.ferefit.libre.data.LocationHelper
+import com.ferefit.libre.sync.SyncManager
 import com.ferefit.libre.ui.SectionTitle
+import com.ferefit.libre.ui.SyncStatusCard
 import com.ferefit.libre.ui.ToggleRow
+import kotlinx.coroutines.launch
 
 @Composable
 fun DeviceScreen(
     repo: AppRepository,
     bleManager: BleManager,
-    connectedAddress: String?,
-    onConnected: (String?) -> Unit,
+    syncManager: SyncManager,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val devices = remember { mutableStateListOf<ScannedDevice>() }
     var status by remember { mutableStateOf("Listo para buscar dispositivos") }
     var scanning by remember { mutableStateOf(false) }
     var services by remember { mutableStateOf<List<GattServiceInfo>>(emptyList()) }
+    var locationInput by remember { mutableStateOf(repo.locationLabel ?: "") }
+    var locationStatus by remember { mutableStateOf("Configura una ciudad o usa tu ubicación actual") }
+    var alarmHour by remember { mutableStateOf("07") }
+    var alarmMinute by remember { mutableStateOf("00") }
+    var alarmLabel by remember { mutableStateOf("Despertar") }
+    var alarmStatus by remember { mutableStateOf<String?>(null) }
 
-    fun requiredPermissions(): Array<String> =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
-        } else {
-            arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
-        }
+    LaunchedEffect(repo.locationLabel) {
+        val remote = repo.locationLabel ?: ""
+        if (locationInput.isBlank() && remote.isNotBlank()) locationInput = remote
+    }
 
     fun startScan() {
         devices.clear()
@@ -72,7 +87,7 @@ fun DeviceScreen(
         )
     }
 
-    val permissionLauncher = rememberLauncherForActivityResult(
+    val scanPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { result ->
         val denied = result.filterValues { !it }.keys
@@ -84,6 +99,40 @@ fun DeviceScreen(
         }
     }
 
+    fun locationGranted(): Boolean =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+
+    fun resolveCurrentLocation() {
+        if (!locationGranted()) {
+            locationStatus = "Permiso de ubicación necesario"
+            return
+        }
+        scope.launch {
+            locationStatus = "Obteniendo ubicación..."
+            val label = LocationHelper.resolveLabel(context)
+            if (label == null) {
+                locationStatus = "Activa la ubicación del teléfono e inténtalo de nuevo"
+            } else {
+                locationInput = label
+                repo.setLocation(label)
+                locationStatus = "Ubicación guardada: $label"
+            }
+        }
+    }
+
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { result ->
+        if (result.values.any { it } || locationGranted()) {
+            resolveCurrentLocation()
+        } else {
+            locationStatus = "Permiso de ubicación denegado"
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -92,11 +141,12 @@ fun DeviceScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(text = "Dispositivo", style = MaterialTheme.typography.headlineMedium)
+        SyncStatusCard(repo = repo, syncManager = syncManager)
 
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = if (connectedAddress != null) "Conectado" else "Sin conexión",
+                    text = if (repo.connectedAddress != null) "Conectado" else "Sin conexión",
                     style = MaterialTheme.typography.titleMedium,
                 )
                 Text(
@@ -110,9 +160,16 @@ fun DeviceScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                repo.lastSyncAt?.let { timestamp ->
+                    Text(
+                        text = "Última sincronización: ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(timestamp))}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
-                        onClick = { permissionLauncher.launch(requiredPermissions()) },
+                        onClick = { scanPermissionLauncher.launch(BlePermissions.scanPermissions) },
                         enabled = !scanning,
                     ) {
                         Text("Buscar")
@@ -127,10 +184,18 @@ fun DeviceScreen(
                     ) {
                         Text("Detener")
                     }
+                    if (repo.connectedAddress != null) {
+                        OutlinedButton(onClick = {
+                            bleManager.disconnect()
+                            services = emptyList()
+                            status = "Desconectando..."
+                        }) {
+                            Text("Desconectar")
+                        }
+                    }
                     if (repo.boundDeviceAddress != null) {
                         OutlinedButton(onClick = {
                             bleManager.disconnect()
-                            onConnected(null)
                             repo.unbindDevice()
                             services = emptyList()
                             status = "Dispositivo olvidado"
@@ -157,15 +222,8 @@ fun DeviceScreen(
                         services = emptyList()
                         bleManager.connect(
                             address = device.address,
-                            onStatus = { message ->
-                                status = message
-                                if (message.startsWith("Conectado")) {
-                                    repo.bindDevice(device.name, device.address)
-                                    onConnected(device.address)
-                                } else if (message.startsWith("Desconectado")) {
-                                    onConnected(null)
-                                }
-                            },
+                            deviceName = device.name,
+                            onStatus = { message -> status = message },
                             onServices = { services = it },
                         )
                     },
@@ -197,6 +255,50 @@ fun DeviceScreen(
                         }
                     }
                 }
+            }
+        }
+
+        SectionTitle("Ubicación")
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = repo.locationLabel ?: "Sin ubicación configurada",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                OutlinedTextField(
+                    value = locationInput,
+                    onValueChange = { locationInput = it },
+                    label = { Text("Ciudad o lugar") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = {
+                        repo.setLocation(locationInput)
+                        locationStatus = if (locationInput.isBlank()) "Ubicación eliminada" else "Ubicación guardada"
+                    }) {
+                        Text("Guardar")
+                    }
+                    OutlinedButton(onClick = {
+                        if (locationGranted()) {
+                            resolveCurrentLocation()
+                        } else {
+                            locationPermissionLauncher.launch(
+                                arrayOf(
+                                    Manifest.permission.ACCESS_FINE_LOCATION,
+                                    Manifest.permission.ACCESS_COARSE_LOCATION,
+                                ),
+                            )
+                        }
+                    }) {
+                        Text("Usar ubicación actual")
+                    }
+                }
+                Text(
+                    text = locationStatus,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
 
@@ -254,13 +356,64 @@ fun DeviceScreen(
 
         SectionTitle("Alarmas")
         Card(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(16.dp)) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (repo.alarms.isEmpty()) {
+                    Text(
+                        text = "Sin alarmas configuradas.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 repo.alarms.forEachIndexed { index, alarm ->
                     ToggleRow(
                         title = "%02d:%02d  %s".format(alarm.hour, alarm.minute, alarm.label),
                         subtitle = "Alarma del reloj",
                         checked = alarm.enabled,
                         onCheckedChange = { repo.toggleAlarm(index, it) },
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = alarmHour,
+                        onValueChange = { alarmHour = it.filter(Char::isDigit).take(2) },
+                        label = { Text("Hora") },
+                        modifier = Modifier.weight(1f),
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    )
+                    OutlinedTextField(
+                        value = alarmMinute,
+                        onValueChange = { alarmMinute = it.filter(Char::isDigit).take(2) },
+                        label = { Text("Minuto") },
+                        modifier = Modifier.weight(1f),
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    )
+                }
+                OutlinedTextField(
+                    value = alarmLabel,
+                    onValueChange = { alarmLabel = it },
+                    label = { Text("Etiqueta") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                )
+                Button(onClick = {
+                    val hour = alarmHour.toIntOrNull()
+                    val minute = alarmMinute.toIntOrNull()
+                    if (hour == null || hour !in 0..23 || minute == null || minute !in 0..59) {
+                        alarmStatus = "Indica una hora entre 00:00 y 23:59"
+                    } else {
+                        repo.addAlarm(hour, minute, alarmLabel.ifBlank { "Alarma" })
+                        alarmStatus = "Alarma añadida"
+                    }
+                }) {
+                    Text("Añadir alarma")
+                }
+                alarmStatus?.let {
+                    Text(
+                        text = it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }

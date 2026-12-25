@@ -2,7 +2,7 @@
 
 Observaciones estáticas obtenidas con REA/JADX sobre `base.apk` del XAPK
 `com.czw.freefit-876_arm64-v8a.xapk`. Solo observaciones; no se ejecutó la app
-ni el dispositivo.
+ni el dispositivo. Las inferencias y los puntos pendientes se indican aparte.
 
 ## Identidad analizada
 
@@ -12,7 +12,7 @@ ni el dispositivo.
 
 ## Familias de dispositivo encontradas
 
-La app contiene varios stacks, probablemente para distintos modelos de reloj:
+La app original contiene varios stacks, probablemente para distintos modelos:
 
 - **FreeFit propio**: `com.czw.freefit.device.FreeFitDevice`, comandos en
   `com.czw.freefit.device.inter.IFreeFitCommand`.
@@ -24,7 +24,25 @@ La app contiene varios stacks, probablemente para distintos modelos de reloj:
 - **SPP clásico**: `com.czw.freefit.blue.ConnectBlueDevice` usa
   `BluetoothDevice.createRfcommSocketToServiceRecord(UUID)` y streams.
 
-Todavía no se sabe cuál usa el dispositivo físico; hay que probar con él.
+Falta confirmar cuál usa el dispositivo físico.
+
+## GATT del servicio FreeFit
+
+UUIDs observados en el stack BLE de la app original:
+
+| Elemento | UUID |
+| --- | --- |
+| Servicio FreeFit | `6E40FC00-B5A3-F393-E0A9-E50E24DCCA9E` |
+| Escritura (`6E40FC20`) | `6E40FC20-B5A3-F393-E0A9-E50E24DCCA9E` |
+| Notificación (`6E40FC21`) | `6E40FC21-B5A3-F393-E0A9-E50E24DCCA9E` |
+| CCCD | `00002902-0000-1000-8000-00805F9B34FB` |
+| Servicio JieLi detectado | `0000AE00-0000-1000-8000-00805F9B34FB` |
+| Escritura JieLi | `0000AE01-0000-1000-8000-00805F9B34FB` |
+| Notificación JieLi | `0000AE02-0000-1000-8000-00805F9B34FB` |
+
+La app actual activa notificaciones del servicio FreeFit, escribe en `FC20` y
+recibe tramas por `FC21`. El servicio JieLi solo se detecta para informar que
+su protocolo aún no está implementado.
 
 ## Comandos FreeFit observados (`IFreeFitCommand`)
 
@@ -98,26 +116,94 @@ Todavía no se sabe cuál usa el dispositivo físico; hay que probar con él.
 | 0xFA | -6 | `IS_OTA_STATE` |
 | 0xFB | -5 | `ZWSVIBE` |
 
-`initStart()` envía `9C 00` (evidencia de método `FreeFitDevice.initStart`).
+`initStart()` envía `9C 00`.
 
-## Marcos observados
+## Marcos de salida implementados
+
+Todos los bytes son valores con signo en Java/Kotlin; aquí se muestran en
+hexadecimal sin signo cuando aplica.
+
+- **Hora/fecha** (`syncTime`): `[01][epoch 4B BE][offset 4B BE][hourFormat][languageCode][languageCode==1 ? 1 : 0]`.
+  El epoch son segundos Unix y `offset` el desfase de zona en segundos. El
+  código de idioma sale de `DeviceLanguageUtil.getLanguageCode` (por ejemplo
+  `es`=2, `en`=0, `fr`=4, `de`=5, `pt`=3, `zh`=1).
+- **Perfil** (`setUserInfo`): `[02][01][peso 2B BE redondeado][edad][altura][anchoPaso][sexo][metaPasos 4B BE]`.
+- **Unidades** (`switchUnit`): `[11][!metric][!tempC][0][0]`.
+- **Alarmas** (`setAlarmClock`): longitud 19 o 23 si hay 5 o más alarmas.
+  `[02][03]`, hasta 3 alarmas en `[2..13]` con 4 bytes por alarma
+  (`control`, `hora`, `minuto`, `repeatCode`), `[14]=cantidad`, cuarta alarma en
+  `[15..18]` y quinta en `[19..22]`. La app usa `control=1/0` y
+  `repeatCode=0x7F` (todos los días). Un marco con cantidad 0 se envía para
+  dejar la lista vacía.
+- **Ubicación** (`sendAddressToDevice`): texto recortado a 61 caracteres + `"..."`
+  si supera 64. Cada `char` se convierte con `Integer.toHexString`,
+  `hexStringToByteArray` y, si ocupa un solo byte, se rellena a `[0, byte]`; el
+  resultado se invierte byte a byte, de modo que cada `char` UTF-16 aporta
+  exactamente 2 bytes little-endian. Las tramas de 20 bytes usan cabecera:
+  - primera: `[07][00][FF][FE][payload]` y después relleno;
+  - intermedia (quedan más de 18 bytes): `[07][secuencia][payload]`;
+  - final (quedan 18 bytes o menos): `[07][FF][payload]`.
+  Cada trama transporta hasta 16 bytes en la primera y 18 en las siguientes.
+  La app original envía las tramas con `postDelayed` de `100 * secuencia` ms.
+- **Ajustes de control** (`setCMDSetSetting`): 20 bytes
+  `[02][04][noMolestar][antiPerdida][00][00][35 dec][89 dec][00]` seguido de
+  ceros cuando no están activos los temporizadores opcionales (35 = `0x23`,
+  89 = `0x59`).
+- **Ajustes de dispositivo** (`configDeviceSettings`): 22 bytes
+  `[02][02][skype][line][longTimeSit][enableLongTimeSit][callNotice][smsNotice][weChat][qq][kakaoTalk][facebook][twitter][whatsApp][linkedIn][heartRateMonitor][handsUpScreenOn][heartRateLoopMonitor][intervalTime][instagram][otherPush][zalo+messenger]`.
+  La app actual envía solo los campos de notificaciones y levantar muñeca,
+  dejando el resto en cero.
+- **Anti-pérdida**: `[70][0/1]`. **Buscar pulsera**: `[51][0/1]`.
+- **Consulta de batería**: `[14]`. **Versión**: `[1F]`.
+- **Consulta de mediciones**: `[16][año-2000][mes][día]`.
+- **Consulta de sueño**: `[15][año-2000][mes][día]`.
+- **Consulta de deporte**: `[13][año-2000][mes][día]`.
+- **Pasos en tiempo real**: `[31][0/1]`.
+- **Medición en tiempo real**: `[60][tipo][0/1]`.
+
+## Marcos entrantes interpretados
+
+- `0x94` batería: `[1]` porcentaje.
+- `0x9F` versión: bytes `[12]`, `[13]` y `[14]` como mayor, menor, parche.
+- `0x96` detalle de medición: al menos 19 bytes; si `[1]==[2]==FF` es fin.
+  Contiene dos registros: timestamp 4B BE en `[3..6]`, pulso `[7]`, presión
+  sistólica `[8]`, diastólica `[9]`, SpO2 `[10]`; segundo registro con
+  timestamp en `[11..14]`, pulso `[15]`, sistólica `[16]`, diastólica `[17]`,
+  SpO2 `[18]`.
+- `0x95` detalle de sueño: al menos 15 bytes; si `[1]==[2]==FF` es fin. Dos
+  segmentos: inicio 4B BE en `[3..6]`, minutos `[7]`, tipo `[8]`; segundo con
+  inicio en `[9..12]`, minutos `[13]`, tipo `[14]`.
+- `0xE1` pulso en tiempo real: `[1]` pulso, `[2]` sistólica, `[3]` diastólica,
+  `[4]` SpO2, `[5]` pulso medio, `[6]` máximo, `[7]` mínimo, `[8]` glucosa si
+  existe.
+- `0xB3`/`0xB2` pasos en tiempo real: al menos 12 bytes y `[1]==1`; pasos 4B BE
+  en `[2..5]`, calorías 2B BE en `[6..7]`, distancia 4B BE en `[8..11]`.
+- `0x93` detalle de deporte: año `[1]+2000`, mes `[2]`, día `[3]`, hora `[4]`
+  (`FF` = sin hora), pasos 4B BE en `[5..8]`, calorías 2B BE en `[9..10]`,
+  distancia 4B BE en `[11..14]`.
+- `0x81` confirmación de hora: éxito si `[1]==0`.
+- `0x82` información del dispositivo: dos bytes en `[1]` y `[2]`.
+
+## Otros marcos observados
 
 - `FreeFitDevice.getNewPacket(String, int)` construye un paquete de notificación:
   `9A 01 <seqHi> <seqLo> <len> <payload...> <suma8>`, donde la secuencia es
   `indice + 1` y la suma es de 8 bits sobre todos los bytes anteriores al checksum.
 - `SendDataUtil.addCheckSun(byte[])` añade al final dos bytes de checksum
-  little-endian con la suma de los bytes sin signo. No está confirmado si este
-  marco pertenece a otro stack.
+  little-endian con la suma de los bytes sin signo.
 - `ParseDataUtil.checkData(byte[])` exige al menos 3 bytes y que `data[2]` sea
   `2` o `3`.
 - `ConnectBlueDevice` abre RFCOMM (`createRfcommSocketToServiceRecord`) y usa
   `InputStream`/`OutputStream`; detecta datos por un hilo y notifica con
   `CallBack`.
 
-## Pendiente de identificar
+## Pendiente de verificar con el dispositivo físico
 
-- Modelo exacto del dispositivo y familia de protocolo.
-- UUIDs de servicio/características GATT o UUID RFCOMM usados por el modelo.
-- Formato completo de los marcos de solicitud/respuesta por comando.
-- Protocolo de las funciones JL/ZK y de las esferas personalizadas.
-- Semántica de los paquetes de salud/deporte y cifrado/autenticación si existe.
+- Modelo exacto del reloj/pulsera y familia de protocolo real.
+- Comportamiento real de las tramas anteriores y tiempos de respuesta.
+- Semántica exacta de algunos campos de `configDeviceSettings` (los valores
+  0/1 de notificaciones son la interpretación de la app actual).
+- Formato completo de esferas personalizadas (`DIAL_SET`/`ZK_DIAL`), esferas
+  del sistema y transmisión de imágenes.
+- Protocolos JL/ZK, SPP clásico, OTA y diagnóstico.
+- Paquetes de salud/deporte adicionales y cifrado/autenticación si existe.

@@ -15,13 +15,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.ferefit.libre.data.AppRepository
+import com.ferefit.libre.sync.SyncManager
 import com.ferefit.libre.ui.MetricCard
 import com.ferefit.libre.ui.SectionTitle
 import com.ferefit.libre.ui.Sparkline
+import com.ferefit.libre.ui.SyncStatusCard
 import com.ferefit.libre.ui.WeeklyBarChart
 
 @Composable
-fun HealthScreen(repo: AppRepository) {
+fun HealthScreen(repo: AppRepository, syncManager: SyncManager) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -30,17 +32,18 @@ fun HealthScreen(repo: AppRepository) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(text = "Salud", style = MaterialTheme.typography.headlineMedium)
+        SyncStatusCard(repo = repo, syncManager = syncManager)
 
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             MetricCard(
                 title = "Frecuencia cardiaca",
-                value = "${repo.heartRate}",
+                value = repo.heartRate?.toString() ?: "—",
                 unit = "lpm",
                 modifier = Modifier.weight(1f),
             )
             MetricCard(
                 title = "Oxígeno en sangre",
-                value = "${repo.spo2}",
+                value = repo.spo2?.toString() ?: "—",
                 unit = "%",
                 modifier = Modifier.weight(1f),
             )
@@ -48,13 +51,17 @@ fun HealthScreen(repo: AppRepository) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             MetricCard(
                 title = "Presión arterial",
-                value = "${repo.systolic}/${repo.diastolic}",
+                value = if (repo.systolic != null && repo.diastolic != null) {
+                    "${repo.systolic}/${repo.diastolic}"
+                } else {
+                    "—"
+                },
                 unit = "mmHg",
                 modifier = Modifier.weight(1f),
             )
             MetricCard(
                 title = "Temperatura",
-                value = "${repo.temperature}",
+                value = repo.temperature?.let { "%.1f".format(it) } ?: "—",
                 unit = "°C",
                 modifier = Modifier.weight(1f),
             )
@@ -62,7 +69,7 @@ fun HealthScreen(repo: AppRepository) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             MetricCard(
                 title = "Glucosa",
-                value = "${repo.glucose}",
+                value = repo.glucose?.toString() ?: "—",
                 unit = "mg/dL",
                 modifier = Modifier.weight(1f),
             )
@@ -76,13 +83,13 @@ fun HealthScreen(repo: AppRepository) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             MetricCard(
                 title = "Sueño",
-                value = "${repo.sleepHours}",
+                value = repo.sleepHours?.let { "%.1f".format(it) } ?: "—",
                 unit = "horas",
                 modifier = Modifier.weight(1f),
             )
             MetricCard(
                 title = "Pasos",
-                value = "${repo.steps}",
+                value = repo.steps?.toString() ?: "—",
                 unit = "hoy",
                 modifier = Modifier.weight(1f),
             )
@@ -90,23 +97,41 @@ fun HealthScreen(repo: AppRepository) {
 
         SectionTitle("Ritmo cardiaco reciente")
         Card(modifier = Modifier.fillMaxWidth()) {
-            Sparkline(
-                values = repo.heartRateSeries,
-                modifier = Modifier.padding(16.dp),
-            )
+            if (repo.heartRateSeries.size < 2) {
+                Text(
+                    text = "Solicita mediciones al reloj para ver tu ritmo cardiaco.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(16.dp),
+                )
+            } else {
+                Sparkline(
+                    values = repo.heartRateSeries,
+                    modifier = Modifier.padding(16.dp),
+                )
+            }
         }
 
         SectionTitle("Pasos por día")
         Card(modifier = Modifier.fillMaxWidth()) {
-            WeeklyBarChart(
-                values = repo.weeklySteps,
-                labels = repo.weekLabels,
-                modifier = Modifier.padding(16.dp),
-            )
+            if (repo.weeklySteps.isEmpty()) {
+                Text(
+                    text = "Todavía no hay historial de pasos.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(16.dp),
+                )
+            } else {
+                WeeklyBarChart(
+                    values = repo.weeklySteps,
+                    labels = repo.weekLabels,
+                    modifier = Modifier.padding(16.dp),
+                )
+            }
         }
 
         Text(
-            text = "Datos de ejemplo local. La lectura real del reloj se activará al identificar su protocolo.",
+            text = "Los valores mostrados provienen únicamente de las mediciones recibidas del reloj conectado.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
